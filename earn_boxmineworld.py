@@ -13,7 +13,7 @@ import re
 import sys
 import time
 
-from playwright.sync_api import sync_playwright
+from patchright.sync_api import sync_playwright
 
 from node_link import setup_proxy, stop_proxy
 
@@ -51,11 +51,11 @@ def click_cf_challenge(page):
             try:
                 box = frame.frame_element().bounding_box()
                 if box:
-                    page.mouse.move(box["x"] + 30, box["y"] + box["height"] / 2,
+                    page.mouse.move(box["x"] + 20, box["y"] + box["height"] / 2,
                                     steps=10)
                     page.wait_for_timeout(500)
-                    page.mouse.click(box["x"] + 30, box["y"] + box["height"] / 2)
-                    logger.info("已点击 CF 验证框")
+                    page.mouse.click(box["x"] + 20, box["y"] + box["height"] / 2)
+                    logger.info(f"已点击 CF 验证框 (iframe {box['width']:.0f}x{box['height']:.0f})")
                     return True
             except Exception:
                 pass
