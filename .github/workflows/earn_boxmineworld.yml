@@ -11,7 +11,7 @@ on:
         default: "60"
 
 permissions:
-  contents: read   # 不再回写 state 文件，不需要 write
+  contents: write   # 回写 stats.json 每日领取统计
 
 concurrency:
   group: boxmineworld-afk-earn
@@ -37,7 +37,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pip install playwright
+          pip install playwright pynacl
           playwright install --with-deps chromium
 
       - name: Run BoxMineWorld AFK earn
@@ -46,6 +46,7 @@ jobs:
           NODE_LINK: ${{ secrets.NODE_LINK }}
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          GH_SECRETS_TOKEN: ${{ secrets.GH_SECRETS_TOKEN }}
           # 定时跑 320 分钟，手动跑用输入值；与 timeout 345 留出安装余量
           RUN_MINUTES: ${{ github.event.inputs.run_minutes || '320' }}
         run: python earn_boxmineworld.py
@@ -55,3 +56,17 @@ jobs:
         run: |
           echo '### BoxMineWorld AFK' >> "$GITHUB_STEP_SUMMARY"
           cat boxmineworld_state.json >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || echo 'no state file' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Commit daily claim stats
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add stats.json || true
+          if git diff --cached --quiet; then
+            echo "No stats change."
+            exit 0
+          fi
+          git commit -m "Update daily claim stats [skip ci]"
+          git pull --rebase origin main || true
+          git push origin HEAD:main
