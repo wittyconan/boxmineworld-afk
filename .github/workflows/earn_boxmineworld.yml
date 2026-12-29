@@ -10,7 +10,7 @@ on:
         description: "本轮运行分钟数（先用 60 试跑看金币增速）"
         required: false
         default: "60"
-      use_node:
+      use_node: false
         description: "是否走 NODE_LINK 节点（false=直连测试）"
         required: false
         default: "true"
