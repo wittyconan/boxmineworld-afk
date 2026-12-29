@@ -45,6 +45,15 @@ def countdown_seconds(page):
 
 def click_cf_challenge(page):
     """Click the Cloudflare/Turnstile checkbox if present."""
+    try:
+        frame = page.frame_locator(
+            "iframe[src*='challenges.cloudflare.com']").first
+        frame.locator("body").click(position={"x": 25, "y": 25},
+                                    timeout=5000)
+        logger.info("已点击 CF 验证框 (frame_locator)")
+        return True
+    except Exception as e:
+        logger.warning(f"frame_locator 点击失败: {e}")
     for frame in page.frames:
         url = frame.url or ""
         if "challenges.cloudflare.com" in url or "turnstile" in url:
@@ -52,20 +61,13 @@ def click_cf_challenge(page):
                 box = frame.frame_element().bounding_box()
                 if box:
                     page.mouse.move(box["x"] + 20, box["y"] + box["height"] / 2,
-                                    steps=10)
-                    page.wait_for_timeout(500)
+                                    steps=15)
+                    page.wait_for_timeout(800)
                     page.mouse.click(box["x"] + 20, box["y"] + box["height"] / 2)
-                    logger.info(f"已点击 CF 验证框 (iframe {box['width']:.0f}x{box['height']:.0f})")
+                    logger.info(f"已点击 CF 验证框 (坐标, iframe {box['width']:.0f}x{box['height']:.0f})")
                     return True
             except Exception:
                 pass
-            for sel in ("input[type='checkbox']", "label", "body"):
-                try:
-                    frame.click(sel, timeout=2000)
-                    logger.info("已点击 CF 验证框")
-                    return True
-                except Exception:
-                    continue
     return False
 
 def turnstile_token_len(page):
@@ -149,6 +151,7 @@ def main():
     try:
         with sync_playwright() as pw:
             browser = pw.chromium.launch(
+                channel='chrome',
                 headless=os.getenv('HEADLESS', 'true').lower() == 'true',
                 args=["--no-sandbox", "--disable-dev-shm-usage",
                       "--disable-blink-features=AutomationControlled",
