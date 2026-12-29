@@ -66,6 +66,7 @@ def main():
     if not SESSION_KEY:
         logger.error("未配置 BOXMINEWORLD_SESSION_KEY")
         return 1
+    logger.info(f"Cookie 名: {COOKIE_NAME}，值长度: {len(SESSION_KEY)}")
     try:
         proxy = setup_proxy(NODE_LINK)  # None = direct; raises if node unusable
     except Exception as e:
