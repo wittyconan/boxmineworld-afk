@@ -37,7 +37,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pip install playwright pynacl
+          pip install -r requirements.txt
           playwright install --with-deps chromium
 
       - name: Run BoxMineWorld AFK earn
