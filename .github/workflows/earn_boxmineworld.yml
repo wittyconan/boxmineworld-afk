@@ -43,7 +43,7 @@ jobs:
 
       - name: Run BoxMineWorld AFK earn
         env:
-          BOXMINEWORLD_SESSION_KEY: ${{ secrets.BOXMINEWORLD_SESSION_KEY }}
+          BOXMINEWORLD_SESSION_KEY: ${{ secrets.__DONT_SHARE_BOXMINE_SECURE_KEY__ }}
           NODE_LINK: ${{ secrets.NODE_LINK }}
           # 定时跑 320 分钟，手动跑用输入值；与 timeout 345 留出安装余量
           RUN_MINUTES: ${{ github.event.inputs.run_minutes || '320' }}
