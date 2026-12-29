@@ -10,6 +10,10 @@ on:
         description: "本轮运行分钟数（先用 60 试跑看金币增速）"
         required: false
         default: "60"
+      use_node:
+        description: "是否走 NODE_LINK 节点（false=直连测试）"
+        required: false
+        default: "true"
 
 permissions:
   contents: read
@@ -43,13 +47,21 @@ jobs:
 
       - name: Run BoxMineWorld AFK earn
         env:
-          NODE_LINK: ${{ secrets.NODE_LINK }}
+          NODE_LINK: ${{ github.event.inputs.use_node == 'false' && '' || secrets.NODE_LINK }}
           HEADLESS: "false"
           BOXMINEWORLD_EMAIL: ${{ secrets.BOXMINEWORLD_EMAIL }}
           BOXMINEWORLD_PASSWORD: ${{ secrets.BOXMINEWORLD_PASSWORD }}
           # 定时跑 320 分钟，手动跑用输入值；与 timeout 345 留出安装余量
           RUN_MINUTES: ${{ github.event.inputs.run_minutes || '320' }}
         run: xvfb-run -a python earn_boxmineworld.py
+
+      - name: Upload login screenshot
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: login-failed
+          path: login-failed.png
+          if-no-files-found: ignore
 
       - name: Summary
         if: always()
