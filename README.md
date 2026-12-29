@@ -29,5 +29,5 @@
 
 ## Cookie 自动更新与领取统计
 
-- 每 5 分钟、每次领币后、结束前检查浏览器里的最新 Cookie，站点轮换/延期就自动写回 Secret（需 `GH_SECRETS_TOKEN`）；到期前 48 小时未轮换会 TG 预警。
+- 本地每 5 分钟检查一次浏览器里的最新 Cookie（不调 API），但写回 Secret 最多 3 天一次（`COOKIE_WRITE_INTERVAL_DAYS` 可调，上次写回时间记在 stats.json）；Cookie 48 小时内到期时不受间隔限制、立即写回，未轮换则 TG 预警。
 - `stats.json` 记录每日成功领取数、历史总计、最后 Balance 和 Cookie 到期时间，每轮结束自动提交回仓库，TG 领币通报里也带今日/历史累计。

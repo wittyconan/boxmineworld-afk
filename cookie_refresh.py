@@ -51,13 +51,19 @@ def update_github_secret(value):
     return status in (201, 204)
 
 
+WRITE_INTERVAL = int(os.getenv("COOKIE_WRITE_INTERVAL_DAYS", "3")) * 86400
+
+
 class CookieRefresher:
-    def __init__(self, cookie_name, initial_value, notify_fn):
+    def __init__(self, cookie_name, initial_value, notify_fn,
+                 last_written=0, on_written=None):
         self.name = cookie_name
         self.last_saved = initial_value
         self.notify = notify_fn
         self.warned_no_token = False
         self.expires = None
+        self.last_written = last_written or 0   # epoch, persisted in stats.json
+        self.on_written = on_written            # callback(epoch) to persist it
 
     def check(self, context, page=None, force=False):
         """Compare browser cookie with last saved; persist if rotated."""
@@ -76,6 +82,13 @@ class CookieRefresher:
         if not changed and not force:
             self._warn_if_expiring(exp_str, page)
             return
+        # Throttle writes: at most once per WRITE_INTERVAL (default 3 days),
+        # unless expiry is within 48h. Local checks stay cheap/frequent.
+        expiring_soon = self.expires and 0 < self.expires - time.time() < 48 * 3600
+        if not force and not expiring_soon and \
+                time.time() - self.last_written < WRITE_INTERVAL:
+            logger.info("Cookie 已轮换，距上次写回不足 3 天，本次跳过写回")
+            return
         if not GH_TOKEN or not GH_REPO:
             if not self.warned_no_token:
                 self.warned_no_token = True
@@ -88,6 +101,9 @@ class CookieRefresher:
         try:
             if update_github_secret(f"{self.name}={cur['value']}"):
                 self.last_saved = cur["value"]
+                self.last_written = time.time()
+                if self.on_written:
+                    self.on_written(self.last_written)
                 logger.info(f"最新 Cookie 已写回 Secret {SECRET_NAME}，到期 {exp_str}")
             else:
                 logger.warning("Cookie 写回 Secret 返回非成功状态")

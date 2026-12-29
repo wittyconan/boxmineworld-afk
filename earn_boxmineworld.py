@@ -243,7 +243,13 @@ def _run_with_browser(state, status, start, deadline, proxy) -> int:
             }])
             page = context.new_page()
             status["page"] = page
-            refresher = CookieRefresher(COOKIE_NAME, SESSION_KEY, notify_with_shot)
+            def _persist_cookie_write(epoch):
+                status["stats"]["cookie_last_written"] = epoch
+                record_claims(status["stats"], 0, None, refresher.expires)
+            refresher = CookieRefresher(
+                COOKIE_NAME, SESSION_KEY, notify_with_shot,
+                last_written=status["stats"].get("cookie_last_written") or 0,
+                on_written=_persist_cookie_write)
             status["refresher"] = refresher
 
             def handle_frame(frame):
