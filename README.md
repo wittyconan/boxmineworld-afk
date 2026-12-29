@@ -11,6 +11,7 @@
 | `NODE_LINK` | 否 | 节点链接 vless/vmess/trojan/hysteria2/anytls/tuic/ss/socks5/http；配了但代理起不来直接报错，不直连 |
 | `TG_BOT_TOKEN` | 否 | Telegram Bot Token，领取/上限/异常通报用 |
 | `TG_CHAT_ID` | 否 | 接收通报的 Chat ID |
+| `GH_SECRETS_TOKEN` | 否（强烈建议） | Fine-grained PAT，仅授权本仓库、权限只勾 Secrets: Read and write；Cookie 只有 7 天有效期，站点轮换后脚本靠它把最新 Cookie 自动写回 `BOXMINEWORLD_SESSION_KEY`。不配则只能 TG 提醒手动更新 |
 
 ## 运行
 
@@ -25,3 +26,8 @@
 - ⚠️ 设备冲突（账号在其他设备挂机）
 - ❌ 登录失效 / 心跳中断 / 代理启动失败
 - ⏱️ 本轮时长挂满结束汇总
+
+## Cookie 自动更新与领取统计
+
+- 每 5 分钟、每次领币后、结束前检查浏览器里的最新 Cookie，站点轮换/延期就自动写回 Secret（需 `GH_SECRETS_TOKEN`）；到期前 48 小时未轮换会 TG 预警。
+- `stats.json` 记录每日成功领取数、历史总计、最后 Balance 和 Cookie 到期时间，每轮结束自动提交回仓库，TG 领币通报里也带今日/历史累计。

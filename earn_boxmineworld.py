@@ -18,12 +18,13 @@ import re
 import os
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from playwright.sync_api import sync_playwright
 
 from node_link import setup_proxy, stop_proxy
 from tg_notify import notify
+from cookie_refresh import CookieRefresher
 
 logging.basicConfig(
     level=logging.INFO,
@@ -74,6 +75,41 @@ def save_state(state: dict) -> None:
             json.dump(state, f, indent=2, ensure_ascii=False)
     except Exception as e:
         logger.error(f"保存状态文件失败: {e}")
+
+
+STATS_FILE = os.getenv("STATS_FILE", "stats.json")
+BEIJING = timezone(timedelta(hours=8))
+
+
+def load_stats() -> dict:
+    if os.path.exists(STATS_FILE):
+        try:
+            with open(STATS_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return {"total_claimed": 0, "daily": {}, "last_balance": None,
+            "last_run": None, "cookie_expires": None}
+
+
+def record_claims(stats, delta, balance=None, cookie_expires=None):
+    """Daily + cumulative successful-claim record, committed back by workflow."""
+    if delta > 0:
+        today = datetime.now(BEIJING).strftime("%Y-%m-%d")
+        stats["daily"][today] = stats["daily"].get(today, 0) + delta
+        stats["total_claimed"] = stats.get("total_claimed", 0) + delta
+    if balance is not None:
+        stats["last_balance"] = balance
+    if cookie_expires:
+        stats["cookie_expires"] = datetime.fromtimestamp(
+            cookie_expires, timezone.utc).isoformat()
+    stats["last_run"] = datetime.now(timezone.utc).isoformat()
+    try:
+        with open(STATS_FILE, "w", encoding="utf-8") as f:
+            json.dump(stats, f, indent=2, ensure_ascii=False, sort_keys=True)
+    except Exception as e:
+        logger.error(f"保存统计文件失败: {e}")
+    return stats
 
 
 def parse_frame(payload):
@@ -162,10 +198,12 @@ def run_browser_afk() -> int:
         return 1
 
     state = load_state()
+    status_stats = load_stats()
     start = time.time()
     deadline = start + RUN_MINUTES * 60
     status = {"done": False, "reason": "time_up", "coins": state.get("coins_earned", 0),
-              "ws_connected_at": None, "last_frame_at": None, "logged_keys": False}
+              "ws_connected_at": None, "last_frame_at": None, "logged_keys": False,
+              "stats": status_stats, "counted": 0}
 
     logger.info(f"启动挂机 | 最长 {RUN_MINUTES} 分钟")
     try:
@@ -205,6 +243,8 @@ def _run_with_browser(state, status, start, deadline, proxy) -> int:
             }])
             page = context.new_page()
             status["page"] = page
+            refresher = CookieRefresher(COOKIE_NAME, SESSION_KEY, notify_with_shot)
+            status["refresher"] = refresher
 
             def handle_frame(frame):
                 msg = parse_frame(frame.payload)
@@ -264,6 +304,9 @@ def _run_with_browser(state, status, start, deadline, proxy) -> int:
                 now = time.time()
                 for _title, _detail in status.pop("pending", []):
                     notify_with_shot(page, _title, _detail)
+                if now - status.get("last_cookie_check", 0) > 300:
+                    status["last_cookie_check"] = now
+                    refresher.check(context, page)
                 dom = read_afk_dom(page)
                 if dom:
                     key = (dom.get("earned"), dom.get("balance"), dom.get("active_min"))
@@ -274,12 +317,20 @@ def _run_with_browser(state, status, start, deadline, proxy) -> int:
                                     f"倒计时={dom.get('countdown_s')}s")
                         if dom.get("earned") is not None:
                             if dom["earned"] > status.get("last_notified", 0):
+                                delta = dom["earned"] - status.get("counted", 0)
+                                status["counted"] = dom["earned"]
                                 status["last_notified"] = dom["earned"]
+                                record_claims(status["stats"], delta, dom.get("balance"),
+                                              refresher.expires)
+                                refresher.check(context, page)
+                                today = datetime.now(BEIJING).strftime("%Y-%m-%d")
                                 notify_with_shot(
                                     page, "💰 BoxMineWorld 领到金币",
                                     f"本轮已领 {dom['earned']} 个 | Balance {dom.get('balance')} | "
                                     f"Time active {dom.get('active_min')} min | "
-                                    f"下一轮倒计时 {dom.get('countdown_s')}s")
+                                    f"下一轮倒计时 {dom.get('countdown_s')}s | "
+                                    f"今日累计 {status['stats']['daily'].get(today, 0)} 个 | "
+                                    f"历史总计 {status['stats']['total_claimed']} 个")
                             status["coins"] = dom["earned"]
                             state["coins_earned"] = dom["earned"]
                             save_state(state)
@@ -330,6 +381,8 @@ def _run_with_browser(state, status, start, deadline, proxy) -> int:
                                  f"设定时长已满，本轮已领 {status['coins']} 个金币。")
             for _title, _detail in status.pop("pending", []):
                 notify_with_shot(page, _title, _detail)
+            refresher.check(context, page)
+            record_claims(status["stats"], 0, None, refresher.expires)
         finally:
             state["status"] = status["reason"]
             state["coins_earned"] = status["coins"]
