@@ -64,20 +64,47 @@ def click_cf_challenge(page):
     return False
 
 
+def turnstile_token_len(page):
+    try:
+        return page.evaluate(
+            "() => { const el = document.querySelector("
+            "'input[name=cf-turnstile-response]');"
+            " return el ? el.value.length : -1; }")
+    except Exception:
+        return -1
+
 def try_login(page):
     """Email/password login fallback when the cookie is rejected."""
-    if not EMAIL or not PASSWORD:
+    if not EMAIL or not PASSWORD or EMAIL == "CHANGE_ME":
         logger.error("未配置 BOXMINEWORLD_EMAIL/PASSWORD，无法自动登录")
         return False
     logger.info("尝试邮箱密码登录 ...")
+    filled = False
+    for sel in ("input[type='email']", "input[name*='email' i]",
+                "input[placeholder*='email' i]", "input[type='text']"):
+        try:
+            page.fill(sel, EMAIL, timeout=3000)
+            filled = True
+            break
+        except Exception:
+            continue
     try:
-        page.fill("input[type='email']", EMAIL, timeout=10000)
-        page.fill("input[type='password']", PASSWORD, timeout=10000)
-    except Exception as e:
-        logger.error(f"登录表单填写失败: {type(e).__name__}")
+        page.fill("input[type='password']", PASSWORD, timeout=5000)
+    except Exception:
+        filled = False
+    if not filled:
+        logger.error("登录表单填写失败")
         return False
-    click_cf_challenge(page)
-    page.wait_for_timeout(3000)
+    # Wait for Turnstile to pass on its own; click only if no token yet.
+    for i in range(10):
+        page.wait_for_timeout(3000)
+        if turnstile_token_len(page) > 0:
+            logger.info("Turnstile 已通过")
+            break
+        if i == 2:
+            click_cf_challenge(page)
+    else:
+        logger.warning(f"Turnstile token 长度: {turnstile_token_len(page)}")
     for sel in ("button[type='submit']", "button:has-text('Sign in')",
                 "button:has-text('Log in')", "button:has-text('Login')"):
         try:
@@ -87,15 +114,16 @@ def try_login(page):
             continue
     page.wait_for_timeout(8000)
     if "/auth/sign-in" in page.url:
-        click_cf_challenge(page)
-        page.wait_for_timeout(8000)
-    if "/auth/sign-in" in page.url:
+        try:
+            text = page.inner_text("body", timeout=3000)
+            logger.error("登录页提示: " + " ".join(text.split())[:400])
+        except Exception:
+            pass
         logger.error("登录后仍在登录页（密码错或 Turnstile 未过）")
         return False
     page.goto(AFK_URL, wait_until="domcontentloaded", timeout=60000)
     page.wait_for_timeout(5000)
     return "/auth/sign-in" not in page.url
-
 
 def main():
     if not SESSION_KEY and not (EMAIL and PASSWORD):
@@ -121,10 +149,11 @@ def main():
                             "AppleWebKit/537.36 (KHTML, like Gecko) "
                             "Chrome/125.0.0.0 Safari/537.36"),
                 viewport={"width": 1280, "height": 800}, proxy=proxy)
-            context.add_cookies([{
-                "name": COOKIE_NAME, "value": SESSION_KEY,
-                "domain": ".boxmineworld.com", "path": "/",
-                "httpOnly": True, "secure": True}])
+            if SESSION_KEY:
+                context.add_cookies([{
+                    "name": COOKIE_NAME, "value": SESSION_KEY,
+                    "domain": ".boxmineworld.com", "path": "/",
+                    "httpOnly": True, "secure": True}])
             page = context.new_page()
             # Page says coins stop when tab hidden; keep it "visible".
             page.add_init_script(
