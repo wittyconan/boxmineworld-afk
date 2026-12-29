@@ -1,12 +1,11 @@
 """BoxMineWorld AFK - minimal core version.
 
 Core only, following the original script's logic:
-  inject session cookie -> open AFK page -> keep it alive for the run
+  email/password login -> open AFK page -> keep it alive for the run
   duration -> in the last 30 seconds of each countdown, watch for the
   Cloudflare challenge and click it through.
 
-Removed: coin counting, stats, TG notifications, cookie write-back,
-WebSocket parsing. Cookie expires in ~7 days; update the Secret manually.
+No counting, stats, TG or cookie handling.
 """
 import logging
 import os
@@ -29,11 +28,6 @@ NODE_LINK = os.getenv("NODE_LINK", "").strip()
 EMAIL = os.getenv("BOXMINEWORLD_EMAIL", "").strip()
 PASSWORD = os.getenv("BOXMINEWORLD_PASSWORD", "")
 
-_raw = os.getenv("BOXMINEWORLD_SESSION_KEY", "").strip()
-if "=" in _raw:
-    COOKIE_NAME, SESSION_KEY = (x.strip() for x in _raw.split("=", 1))
-else:
-    COOKIE_NAME, SESSION_KEY = "__DONT_SHARE_BOXMINE_SECURE_KEY__", _raw
 
 
 def countdown_seconds(page):
@@ -54,6 +48,17 @@ def click_cf_challenge(page):
     for frame in page.frames:
         url = frame.url or ""
         if "challenges.cloudflare.com" in url or "turnstile" in url:
+            try:
+                box = frame.frame_element().bounding_box()
+                if box:
+                    page.mouse.move(box["x"] + 30, box["y"] + box["height"] / 2,
+                                    steps=10)
+                    page.wait_for_timeout(500)
+                    page.mouse.click(box["x"] + 30, box["y"] + box["height"] / 2)
+                    logger.info("已点击 CF 验证框")
+                    return True
+            except Exception:
+                pass
             for sel in ("input[type='checkbox']", "label", "body"):
                 try:
                     frame.click(sel, timeout=2000)
@@ -62,7 +67,6 @@ def click_cf_challenge(page):
                 except Exception:
                     continue
     return False
-
 
 def turnstile_token_len(page):
     try:
@@ -74,7 +78,7 @@ def turnstile_token_len(page):
         return -1
 
 def try_login(page):
-    """Email/password login fallback when the cookie is rejected."""
+    """Email/password login."""
     if not EMAIL or not PASSWORD or EMAIL == "CHANGE_ME":
         logger.error("未配置 BOXMINEWORLD_EMAIL/PASSWORD，无法自动登录")
         return False
@@ -126,10 +130,9 @@ def try_login(page):
     return "/auth/sign-in" not in page.url
 
 def main():
-    if not SESSION_KEY and not (EMAIL and PASSWORD):
-        logger.error("Cookie 和邮箱密码都未配置")
+    if not EMAIL or not PASSWORD:
+        logger.error("未配置 BOXMINEWORLD_EMAIL/PASSWORD")
         return 1
-    logger.info(f"Cookie 名: {COOKIE_NAME}，值长度: {len(SESSION_KEY)}")
     try:
         proxy = setup_proxy(NODE_LINK)  # None = direct; raises if node unusable
     except Exception as e:
@@ -141,7 +144,7 @@ def main():
     try:
         with sync_playwright() as pw:
             browser = pw.chromium.launch(
-                headless=True,
+                headless=os.getenv('HEADLESS', 'true').lower() == 'true',
                 args=["--no-sandbox", "--disable-dev-shm-usage",
                       "--disable-blink-features=AutomationControlled"])
             context = browser.new_context(
@@ -149,11 +152,6 @@ def main():
                             "AppleWebKit/537.36 (KHTML, like Gecko) "
                             "Chrome/125.0.0.0 Safari/537.36"),
                 viewport={"width": 1280, "height": 800}, proxy=proxy)
-            if SESSION_KEY:
-                context.add_cookies([{
-                    "name": COOKIE_NAME, "value": SESSION_KEY,
-                    "domain": ".boxmineworld.com", "path": "/",
-                    "httpOnly": True, "secure": True}])
             page = context.new_page()
             # Page says coins stop when tab hidden; keep it "visible".
             page.add_init_script(
@@ -162,16 +160,15 @@ def main():
                 "Object.defineProperty(document,'hidden',{get:()=>false});")
             page.goto(AFK_URL, wait_until="domcontentloaded", timeout=60000)
             page.wait_for_timeout(5000)
-            logger.info(f"已打开 AFK 页面: {page.url}")
+            logger.info(f"已打开页面: {page.url}")
             if "/auth/sign-in" in page.url:
-                logger.warning("Cookie 被拒跳到登录页，改走邮箱密码登录")
                 if not try_login(page):
                     return 1
                 logger.info(f"登录成功，已进入 AFK 页面: {page.url}")
 
             while time.time() < deadline:
                 if "/auth/sign-in" in page.url:
-                    logger.error("运行中跳到登录页，Cookie 失效，退出")
+                    logger.error("运行中跳到登录页，登录失效，退出")
                     return 1
                 remain = countdown_seconds(page)
                 if remain is None:
