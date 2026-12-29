@@ -26,6 +26,8 @@ logger = logging.getLogger("BoxMineWorld-AFK")
 AFK_URL = os.getenv("AFK_URL", "https://boxmineworld.com/afk/")
 RUN_MINUTES = int(os.getenv("RUN_MINUTES", "60"))
 NODE_LINK = os.getenv("NODE_LINK", "").strip()
+EMAIL = os.getenv("BOXMINEWORLD_EMAIL", "").strip()
+PASSWORD = os.getenv("BOXMINEWORLD_PASSWORD", "")
 
 _raw = os.getenv("BOXMINEWORLD_SESSION_KEY", "").strip()
 if "=" in _raw:
@@ -62,9 +64,42 @@ def click_cf_challenge(page):
     return False
 
 
+def try_login(page):
+    """Email/password login fallback when the cookie is rejected."""
+    if not EMAIL or not PASSWORD:
+        logger.error("未配置 BOXMINEWORLD_EMAIL/PASSWORD，无法自动登录")
+        return False
+    logger.info("尝试邮箱密码登录 ...")
+    try:
+        page.fill("input[type='email']", EMAIL, timeout=10000)
+        page.fill("input[type='password']", PASSWORD, timeout=10000)
+    except Exception as e:
+        logger.error(f"登录表单填写失败: {type(e).__name__}")
+        return False
+    click_cf_challenge(page)
+    page.wait_for_timeout(3000)
+    for sel in ("button[type='submit']", "button:has-text('Sign in')",
+                "button:has-text('Log in')", "button:has-text('Login')"):
+        try:
+            page.click(sel, timeout=3000)
+            break
+        except Exception:
+            continue
+    page.wait_for_timeout(8000)
+    if "/auth/sign-in" in page.url:
+        click_cf_challenge(page)
+        page.wait_for_timeout(8000)
+    if "/auth/sign-in" in page.url:
+        logger.error("登录后仍在登录页（密码错或 Turnstile 未过）")
+        return False
+    page.goto(AFK_URL, wait_until="domcontentloaded", timeout=60000)
+    page.wait_for_timeout(5000)
+    return "/auth/sign-in" not in page.url
+
+
 def main():
-    if not SESSION_KEY:
-        logger.error("未配置 BOXMINEWORLD_SESSION_KEY")
+    if not SESSION_KEY and not (EMAIL and PASSWORD):
+        logger.error("Cookie 和邮箱密码都未配置")
         return 1
     logger.info(f"Cookie 名: {COOKIE_NAME}，值长度: {len(SESSION_KEY)}")
     try:
@@ -100,8 +135,10 @@ def main():
             page.wait_for_timeout(5000)
             logger.info(f"已打开 AFK 页面: {page.url}")
             if "/auth/sign-in" in page.url:
-                logger.error("跳到登录页，Cookie 已失效，请更新 Secret")
-                return 1
+                logger.warning("Cookie 被拒跳到登录页，改走邮箱密码登录")
+                if not try_login(page):
+                    return 1
+                logger.info(f"登录成功，已进入 AFK 页面: {page.url}")
 
             while time.time() < deadline:
                 if "/auth/sign-in" in page.url:
