@@ -7,7 +7,7 @@
 
 | Secret | 必填 | 说明 |
 |---|---|---|
-| `BOXMINEWORLD_SESSION_KEY` | 是 | 登录 Cookie `_SECURE_BOX_AUTH_SESSION_` 的值（只填值，或整段 `名字=值` 都行） |
+| `BOXMINEWORLD_SESSION_KEY` | 是 | 登录 Cookie 整段 `名字=值`（新版名字形如 `__DONT_SHARE_BOXMINE_SE...`，在 DevTools → Application → Cookies 里复制整行名字和值拼起来；只填值则按旧名 `_SECURE_BOX_AUTH_SESSION_` 注入） |
 | `NODE_LINK` | 否 | 节点链接 vless/vmess/trojan/hysteria2/anytls/tuic/ss/socks5/http；配了但代理起不来直接报错，不直连 |
 | `TG_BOT_TOKEN` | 否 | Telegram Bot Token，领取/上限/异常通报用 |
 | `TG_CHAT_ID` | 否 | 接收通报的 Chat ID |

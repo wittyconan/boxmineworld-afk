@@ -48,8 +48,13 @@ WS_CONNECT_TIMEOUT = 90      # seconds to first WebSocket
 FRAME_STALE_TIMEOUT = 240    # seconds without any frame -> reload
 MAX_RELOADS = 3
 
-if f"{COOKIE_NAME}=" in SESSION_KEY:
-    SESSION_KEY = SESSION_KEY.split(f"{COOKIE_NAME}=")[-1].split(";")[0].strip()
+# Secret may hold just the value, or a full "name=value" pair (new system
+# renamed the session cookie, so accept whatever name the user copied).
+if "=" in SESSION_KEY:
+    _name, _, _value = SESSION_KEY.partition("=")
+    if _name.strip() and " " not in _name.strip():
+        COOKIE_NAME = _name.strip()
+        SESSION_KEY = _value.split(";")[0].strip()
 
 
 def load_state() -> dict:
