@@ -123,6 +123,11 @@ def try_login(page):
             logger.error("登录页提示: " + " ".join(text.split())[:400])
         except Exception:
             pass
+        try:
+            page.screenshot(path="login-failed.png")
+            logger.info("已保存登录失败截图 login-failed.png")
+        except Exception:
+            pass
         logger.error("登录后仍在登录页（密码错或 Turnstile 未过）")
         return False
     page.goto(AFK_URL, wait_until="domcontentloaded", timeout=60000)
@@ -146,18 +151,24 @@ def main():
             browser = pw.chromium.launch(
                 headless=os.getenv('HEADLESS', 'true').lower() == 'true',
                 args=["--no-sandbox", "--disable-dev-shm-usage",
-                      "--disable-blink-features=AutomationControlled"])
+                      "--disable-blink-features=AutomationControlled",
+                      "--lang=en-US"])
             context = browser.new_context(
                 user_agent=("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                             "AppleWebKit/537.36 (KHTML, like Gecko) "
                             "Chrome/125.0.0.0 Safari/537.36"),
-                viewport={"width": 1280, "height": 800}, proxy=proxy)
+                viewport={"width": 1280, "height": 800}, proxy=proxy,
+                locale="en-US", timezone_id="Europe/Vienna")
             page = context.new_page()
             # Page says coins stop when tab hidden; keep it "visible".
             page.add_init_script(
                 "Object.defineProperty(document,'visibilityState',"
                 "{get:()=>'visible'});"
-                "Object.defineProperty(document,'hidden',{get:()=>false});")
+                "Object.defineProperty(document,'hidden',{get:()=>false});"
+                "Object.defineProperty(navigator,'webdriver',"
+                "{get:()=>undefined});"
+                "Object.defineProperty(navigator,'languages',"
+                "{get:()=>['en-US','en']});")
             page.goto(AFK_URL, wait_until="domcontentloaded", timeout=60000)
             page.wait_for_timeout(5000)
             logger.info(f"已打开页面: {page.url}")
