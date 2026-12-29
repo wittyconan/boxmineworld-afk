@@ -31,7 +31,7 @@ _raw = os.getenv("BOXMINEWORLD_SESSION_KEY", "").strip()
 if "=" in _raw:
     COOKIE_NAME, SESSION_KEY = (x.strip() for x in _raw.split("=", 1))
 else:
-    COOKIE_NAME, SESSION_KEY = "_SECURE_BOX_AUTH_SESSION_", _raw
+    COOKIE_NAME, SESSION_KEY = "__DONT_SHARE_BOXMINE_SECURE_KEY__", _raw
 
 
 def countdown_seconds(page):
