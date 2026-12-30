@@ -14,6 +14,14 @@ on:
         description: "是否走 NODE_LINK 节点（false=直连测试）"
         required: false
         default: "true"
+      engine:
+        description: "浏览器引擎（firefox=invisible-playwright, patchright=Chrome）"
+        required: false
+        type: choice
+        options:
+          - firefox
+          - patchright
+        default: firefox
 
 permissions:
   contents: read
@@ -41,14 +49,22 @@ jobs:
           key: playwright-chromium-${{ runner.os }}
 
       - name: Install dependencies
+        env:
+          ENGINE: ${{ github.event.inputs.engine || 'firefox' }}
         run: |
           pip install -r requirements.txt
-          patchright install --with-deps chrome
+          if [ "$ENGINE" = "firefox" ]; then
+            patchright install-deps firefox
+            python -m invisible_playwright fetch
+          else
+            patchright install --with-deps chrome
+          fi
 
       - name: Run BoxMineWorld AFK earn
         env:
           NODE_LINK: ${{ github.event.inputs.use_node == 'false' && '' || secrets.NODE_LINK }}
           HEADLESS: "false"
+          ENGINE: ${{ github.event.inputs.engine || 'firefox' }}
           BOXMINEWORLD_EMAIL: ${{ secrets.BOXMINEWORLD_EMAIL }}
           BOXMINEWORLD_PASSWORD: ${{ secrets.BOXMINEWORLD_PASSWORD }}
           # 定时跑 320 分钟，手动跑用输入值；与 timeout 345 留出安装余量
