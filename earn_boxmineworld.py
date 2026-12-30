@@ -13,8 +13,14 @@ aligned to the egress IP, Turnstile clicked by container coordinates
 (its iframe sits in a closed shadow root), token read via locator
 instead of page JS, up to 4 clicks over a full 60s wait before giving
 up, and no form submit while the token is still empty.
+
+ENGINE=firefox swaps patchright Chromium for invisible-playwright
+(patched Firefox, fingerprint set inside the engine, locale/timezone
+auto-derived from the egress IP) - the Byparr route. ENGINE=patchright
+keeps the Chromium path for A/B comparison.
 """
 import json
+from contextlib import contextmanager
 import logging
 import os
 import re
@@ -34,6 +40,7 @@ logger = logging.getLogger("BoxMineWorld-AFK")
 AFK_URL = os.getenv("AFK_URL", "https://boxmineworld.com/afk/")
 RUN_MINUTES = int(os.getenv("RUN_MINUTES", "60"))
 NODE_LINK = os.getenv("NODE_LINK", "").strip()
+ENGINE = os.getenv("ENGINE", "firefox").strip().lower()
 EMAIL = os.getenv("BOXMINEWORLD_EMAIL", "").strip()
 PASSWORD = os.getenv("BOXMINEWORLD_PASSWORD", "")
 
@@ -249,6 +256,34 @@ def try_login(page):
     return "/auth/sign-in" not in page.url
 
 
+@contextmanager
+def open_page(proxy):
+    """Yield a page from the selected engine, proxy already applied."""
+    headless = os.getenv("HEADLESS", "true").lower() == "true"
+    geo = egress_geo(proxy)  # log the egress region either way
+    if ENGINE == "firefox":
+        from invisible_playwright import InvisiblePlaywright
+        logger.info("引擎: invisible-playwright (Firefox), headless=%s", headless)
+        with InvisiblePlaywright(
+                headless=headless, proxy=proxy, humanize=True,
+                locale="auto", timezone="auto",
+                viewport={"width": 1280, "height": 800}) as browser:
+            yield browser.new_page()
+    else:
+        logger.info("引擎: patchright (Chrome), headless=%s", headless)
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(
+                channel="chrome", headless=headless,
+                args=["--no-sandbox", "--disable-dev-shm-usage",
+                      "--window-size=1280,800"])
+            # No fake UA: real Linux Chrome identity, locale/timezone
+            # aligned to the egress IP.
+            context = browser.new_context(
+                viewport={"width": 1280, "height": 800}, proxy=proxy, **geo)
+            yield context.new_page()
+            browser.close()
+
+
 def main():
     if not EMAIL or not PASSWORD:
         logger.error("未配置 BOXMINEWORLD_EMAIL/PASSWORD")
@@ -262,18 +297,7 @@ def main():
     deadline = time.time() + RUN_MINUTES * 60
     last_cf_click = 0
     try:
-        with sync_playwright() as pw:
-            browser = pw.chromium.launch(
-                channel='chrome',
-                headless=os.getenv('HEADLESS', 'true').lower() == 'true',
-                args=["--no-sandbox", "--disable-dev-shm-usage",
-                      "--window-size=1280,800"])
-            # No fake UA/locale/timezone: real Linux Chrome identity,
-            # with locale/timezone aligned to the egress IP.
-            context = browser.new_context(
-                viewport={"width": 1280, "height": 800}, proxy=proxy,
-                **egress_geo(proxy))
-            page = context.new_page()
+        with open_page(proxy) as page:
             # Page says coins stop when tab hidden; keep it "visible".
             page.add_init_script(
                 "Object.defineProperty(document,'visibilityState',"
@@ -305,7 +329,6 @@ def main():
                             last_cf_click = time.time()
                     page.wait_for_timeout(2000)
             logger.info(f"挂满 {RUN_MINUTES} 分钟，正常结束")
-            browser.close()
             return 0
     finally:
         stop_proxy()
