@@ -1,27 +1,7 @@
 name: BoxMineWorld AFK Earn
 
 on:
-  # schedule 已停用（2026-12-30 用户要求）：试跑未成功进入页面，先关定时
-  # schedule:
-  #   - cron: "0 5 * * *"   # 05:00 UTC = 13:00 北京时间
   workflow_dispatch:
-    inputs:
-      run_minutes:
-        description: "本轮运行分钟数（先用 60 试跑看金币增速）"
-        required: false
-        default: "60"
-      use_node:
-        description: "是否走 NODE_LINK 节点（false=直连测试）"
-        required: false
-        default: "true"
-      engine:
-        description: "浏览器引擎（firefox=invisible-playwright, patchright=Chrome）"
-        required: false
-        type: choice
-        options:
-          - firefox
-          - patchright
-        default: firefox
 
 permissions:
   contents: read
@@ -33,7 +13,8 @@ concurrency:
 jobs:
   earn:
     runs-on: ubuntu-latest
-    timeout-minutes: 345
+    # Runs until the daily limit; 355m stays under the 6h job cap.
+    timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
 
@@ -42,38 +23,28 @@ jobs:
           python-version: "3.12"
           cache: pip
 
-      - name: Cache Playwright browsers
+      - name: Cache invisible-playwright engine
         uses: actions/cache@v4
         with:
-          path: ~/.cache/ms-playwright
-          key: playwright-chromium-${{ runner.os }}
+          path: ~/.cache/invisible-playwright
+          key: invisible-engine-${{ runner.os }}-${{ hashFiles('requirements.txt') }}
 
       - name: Install dependencies
-        env:
-          ENGINE: ${{ github.event.inputs.engine || 'firefox' }}
         run: |
           pip install -r requirements.txt
-          if [ "$ENGINE" = "firefox" ]; then
-            patchright install-deps firefox
-            python -m invisible_playwright fetch
-          else
-            patchright install --with-deps chrome
-          fi
+          patchright install-deps firefox
+          python -m invisible_playwright fetch
 
       - name: Run BoxMineWorld AFK earn
         env:
-          NODE_LINK: ${{ github.event.inputs.use_node == 'false' && '' || secrets.NODE_LINK }}
-          HEADLESS: "false"
-          ENGINE: ${{ github.event.inputs.engine || 'firefox' }}
+          NODE_LINK: ${{ secrets.NODE_LINK }}
           BOXMINEWORLD_EMAIL: ${{ secrets.BOXMINEWORLD_EMAIL }}
           BOXMINEWORLD_PASSWORD: ${{ secrets.BOXMINEWORLD_PASSWORD }}
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
-          # 定时跑 320 分钟，手动跑用输入值；与 timeout 345 留出安装余量
-          RUN_MINUTES: ${{ github.event.inputs.run_minutes || '320' }}
         run: xvfb-run -a python earn_boxmineworld.py
 
-      - name: Upload login screenshot
+      - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -82,10 +53,3 @@ jobs:
             login-failed.png
             limit-reached.png
           if-no-files-found: ignore
-
-      - name: Summary
-        if: always()
-        run: |
-          echo '### BoxMineWorld AFK' >> "$GITHUB_STEP_SUMMARY"
-          cat boxmineworld_state.json >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || echo 'no state file' >> "$GITHUB_STEP_SUMMARY"
-
