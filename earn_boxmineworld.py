@@ -31,6 +31,7 @@ import urllib.request
 from patchright.sync_api import sync_playwright
 
 from node_link import setup_proxy, stop_proxy
+from tg_notify import notify
 
 logging.basicConfig(level=logging.INFO,
                     format="[%(asctime)s] [%(levelname)s] %(message)s",
@@ -87,6 +88,32 @@ def egress_geo(proxy):
     except Exception as e:
         logger.warning(f"出口地区查询失败，使用浏览器默认时区/语言: {e}")
         return {}
+
+
+LIMIT_MARKERS = ("limit reached", "you reached the limit",
+                 "can't earn more coins", "can’t earn more coins",
+                 "cannot earn more coins")
+
+
+def limit_reached(page):
+    """True when the AFK page shows the daily-limit notice."""
+    try:
+        text = page.inner_text("body", timeout=3000).lower()
+    except Exception:
+        return False
+    return any(marker in text for marker in LIMIT_MARKERS)
+
+
+def exit_limit_reached(page):
+    """Screenshot, TG-notify and report the daily limit. Returns 0."""
+    logger.info("检测到 Limit reached，今天已达领取上限，立即退出")
+    shot = "limit-reached.png"
+    try:
+        page.screenshot(path=shot)
+    except Exception:
+        shot = None
+    notify("BoxMineWorld AFK：今天已达领取上限，已退出。", shot)
+    return 0
 
 
 def countdown_seconds(page):
@@ -311,7 +338,12 @@ def main():
                     return 1
                 logger.info(f"登录成功，已进入 AFK 页面: {page.url}")
 
+            if limit_reached(page):
+                return exit_limit_reached(page)
+
             while time.time() < deadline:
+                if limit_reached(page):
+                    return exit_limit_reached(page)
                 if "/auth/sign-in" in page.url:
                     logger.error("运行中跳到登录页，登录失效，退出")
                     return 1
@@ -320,7 +352,7 @@ def main():
                     page.wait_for_timeout(60000)
                 elif remain > 30:
                     # Idle until the last 30 seconds; page JS keeps itself alive.
-                    page.wait_for_timeout(min(remain - 30, 300) * 1000)
+                    page.wait_for_timeout(min(remain - 30, 60) * 1000)
                 else:
                     # Last 30 seconds: watch closely for the CF shield.
                     if (turnstile_token_len(page) <= 0
