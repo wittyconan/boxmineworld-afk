@@ -67,16 +67,20 @@ jobs:
           ENGINE: ${{ github.event.inputs.engine || 'firefox' }}
           BOXMINEWORLD_EMAIL: ${{ secrets.BOXMINEWORLD_EMAIL }}
           BOXMINEWORLD_PASSWORD: ${{ secrets.BOXMINEWORLD_PASSWORD }}
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
           # 定时跑 320 分钟，手动跑用输入值；与 timeout 345 留出安装余量
           RUN_MINUTES: ${{ github.event.inputs.run_minutes || '320' }}
         run: xvfb-run -a python earn_boxmineworld.py
 
       - name: Upload login screenshot
-        if: failure()
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: login-failed
-          path: login-failed.png
+          name: afk-screenshots
+          path: |
+            login-failed.png
+            limit-reached.png
           if-no-files-found: ignore
 
       - name: Summary
