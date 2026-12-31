@@ -103,11 +103,50 @@ def page_state(page):
     return limit, (min(vals) if vals else None)
 
 
+
+def limit_screenshot(page, path):
+    """Screenshot only the Limit/Earned card, not the whole page."""
+    try:
+        ok = page.evaluate("""() => {
+          const find = (txt) => {
+            let best = null;
+            document.querySelectorAll('body *').forEach(el => {
+              const t = el.innerText || '';
+              if (t.toLowerCase().includes(txt) &&
+                  (!best || t.length < best.innerText.length)) best = el;
+            });
+            return best;
+          };
+          const a = find('limit reached');
+          const b = find('earned this session');
+          if (!a) return false;
+          let el = a;
+          if (b) {
+            let anc = a;
+            while (anc && !anc.contains(b)) anc = anc.parentElement;
+            if (anc && anc !== document.body) {
+              const r = anc.getBoundingClientRect();
+              if (r.height <= 900 && r.width <= 1300) el = anc;
+            }
+          }
+          el.setAttribute('data-afk-shot', '1');
+          el.scrollIntoView({block: 'center'});
+          return true;
+        }""")
+        if ok:
+            page.wait_for_timeout(500)
+            page.locator('[data-afk-shot="1"]').screenshot(path=path)
+            return
+    except Exception as e:
+        logger.warning(f"局部截图失败，改整页: {e}")
+    page.screenshot(path=path)
+
+
 def exit_limit_reached(page):
     logger.info("检测到 Limit reached，今天已达领取上限，立即退出")
     shot = "limit-reached.png"
     try:
-        page.screenshot(path=shot)
+        limit_screenshot(page, shot)
     except Exception:
         shot = None
     RUN["status"] = "已达每日上限"
