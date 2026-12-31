@@ -2,9 +2,12 @@ name: BoxMineWorld AFK Earn
 
 on:
   workflow_dispatch:
+  schedule:
+    # 23:05 UTC = Berlin 00:05 (CET) / 01:05 (CEST), after the daily reset
+    - cron: "5 23 * * *"
 
 permissions:
-  contents: read
+  contents: write  # commit last-run.txt back
 
 concurrency:
   group: boxmineworld-afk-earn
@@ -29,6 +32,12 @@ jobs:
           path: ~/.cache/invisible-playwright
           key: invisible-engine-${{ runner.os }}-${{ hashFiles('requirements.txt') }}
 
+      - name: Cache sing-box
+        uses: actions/cache@v4
+        with:
+          path: sing-box
+          key: sing-box-1.12.0-${{ runner.os }}
+
       - name: Install dependencies
         run: |
           pip install -r requirements.txt
@@ -43,6 +52,21 @@ jobs:
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
         run: xvfb-run -a python earn_boxmineworld.py
+
+      - name: Commit last-run.txt
+        if: always()
+        run: |
+          if [ -f last-run.txt ]; then
+            cat last-run.txt
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            cat last-run.txt >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add last-run.txt
+            git diff --cached --quiet || git commit -m "Update last-run.txt"
+            git push
+          fi
 
       - name: Upload screenshots
         if: always()
