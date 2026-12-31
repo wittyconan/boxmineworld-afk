@@ -15,6 +15,8 @@ import os
 import re
 import sys
 import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from invisible_playwright import InvisiblePlaywright
 
@@ -35,10 +37,48 @@ LIMIT_MARKERS = ("limit reached", "you reached the limit",
                  "can't earn more coins", "can’t earn more coins",
                  "cannot earn more coins")
 TIMER_RE = re.compile(r"(?:(\d{1,2}):)?(\d{1,2}):(\d{2})")
+EARNED_RE = re.compile(r"earned this session\s*\+?(\d+)", re.I)
+BALANCE_RE = re.compile(r"balance\s*([\d,]+(?:\.\d+)?)", re.I)
+BEIJING = ZoneInfo("Asia/Shanghai")
+
+# Run report (last-run.txt, overwritten daily): start/end + claimed.
+RUN = {"start": datetime.now(BEIJING), "status": "运行中",
+       "earned0": None, "earned_max": None,
+       "balance0": None, "balance_last": None}
+
+
+def claimed():
+    if RUN["earned_max"] is not None and RUN["earned0"] is not None:
+        return RUN["earned_max"] - RUN["earned0"]
+    if RUN["balance_last"] is not None and RUN["balance0"] is not None:
+        return round(RUN["balance_last"] - RUN["balance0"])
+    return 0
+
+
+def write_report():
+    end = datetime.now(BEIJING)
+    secs = int((end - RUN["start"]).total_seconds())
+    text = (
+        "BoxMineWorld AFK 每日记录（仅保留最后一天）\n"
+        f"开始时间: {RUN['start']:%Y-%m-%d %H:%M:%S}（北京时间）\n"
+        f"完成时间: {end:%Y-%m-%d %H:%M:%S}（北京时间）\n"
+        f"运行时长: {secs // 3600}小时{secs % 3600 // 60}分{secs % 60}秒\n"
+        f"共计领取: {claimed()} 点\n"
+        f"状态: {RUN['status']}\n")
+    try:
+        with open("last-run.txt", "w", encoding="utf-8") as f:
+            f.write(text)
+        logger.info("已写 last-run.txt: 领取 %d 点, 状态 %s",
+                    claimed(), RUN["status"])
+    except Exception as e:
+        logger.warning(f"写 last-run.txt 失败: {e}")
 
 
 def page_state(page):
-    """(limit_reached, countdown_seconds) from a single text read."""
+    """(limit_reached, countdown_seconds) from a single text read.
+
+    Also tracks Earned/Balance from the same read for the daily report.
+    """
     try:
         text = page.inner_text("body", timeout=3000)
     except Exception:
@@ -48,6 +88,18 @@ def page_state(page):
     vals = [int(h or 0) * 3600 + int(m) * 60 + int(s)
             for h, m, s in TIMER_RE.findall(text)]
     vals = [v for v in vals if 0 < v <= 3600]
+    m = EARNED_RE.search(text)
+    if m:
+        earned = int(m.group(1))
+        if RUN["earned0"] is None:
+            RUN["earned0"] = earned
+        RUN["earned_max"] = max(RUN["earned_max"] or earned, earned)
+    m = BALANCE_RE.search(text)
+    if m:
+        balance = float(m.group(1).replace(",", ""))
+        if RUN["balance0"] is None:
+            RUN["balance0"] = balance
+        RUN["balance_last"] = balance
     return limit, (min(vals) if vals else None)
 
 
@@ -58,7 +110,9 @@ def exit_limit_reached(page):
         page.screenshot(path=shot)
     except Exception:
         shot = None
-    notify("BoxMineWorld AFK：今天已达领取上限，已退出。", shot)
+    RUN["status"] = "已达每日上限"
+    notify(f"BoxMineWorld AFK：今天已达领取上限，本次领取 {claimed()} 点，已退出。",
+           shot)
     return 0
 
 
@@ -173,22 +227,29 @@ def try_login(page):
             break
         except Exception:
             continue
-    page.wait_for_timeout(8000)
+    for _ in range(16):
+        if "/auth/sign-in" not in page.url:
+            break
+        page.wait_for_timeout(500)
     if "/auth/sign-in" in page.url:
         return _login_failed(page, "登录后仍在登录页（密码错或 Turnstile 未过）")
     page.goto(AFK_URL, wait_until="domcontentloaded", timeout=60000)
-    page.wait_for_timeout(5000)
+    page.wait_for_timeout(3000)
     return "/auth/sign-in" not in page.url
 
 
 def main():
     if not EMAIL or not PASSWORD:
         logger.error("未配置 BOXMINEWORLD_EMAIL/PASSWORD")
+        RUN["status"] = "失败：未配置账密"
+        write_report()
         return 1
     try:
         proxy = setup_proxy(NODE_LINK)  # raises if the node is unusable
     except Exception as e:
         logger.error(f"节点代理启动失败: {e}")
+        RUN["status"] = "失败：节点代理启动失败"
+        write_report()
         return 1
 
     last_cf_click = 0
@@ -209,6 +270,7 @@ def main():
             logger.info(f"已打开页面: {page.url}")
             if "/auth/sign-in" in page.url:
                 if not try_login(page):
+                    RUN["status"] = "失败：登录未成功"
                     return 1
                 logger.info(f"登录成功，已进入 AFK 页面: {page.url}")
 
@@ -218,6 +280,7 @@ def main():
                     return exit_limit_reached(page)
                 if "/auth/sign-in" in page.url:
                     logger.error("运行中跳到登录页，登录失效，退出")
+                    RUN["status"] = "失败：运行中登录失效"
                     return 1
                 if remain is None:
                     # Between cycles / page hiccup: re-check soon, and
@@ -244,6 +307,7 @@ def main():
                             last_cf_click = time.time()
                     page.wait_for_timeout(2000)
     finally:
+        write_report()
         stop_proxy()
 
 

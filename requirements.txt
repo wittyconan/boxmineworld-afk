@@ -1,2 +1,2 @@
-patchright
-invisible-playwright
+patchright==1.66.1
+invisible-playwright==79.67.0
