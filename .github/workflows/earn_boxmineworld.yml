@@ -3,11 +3,15 @@ name: BoxMineWorld AFK Earn
 on:
   workflow_dispatch:
   schedule:
-    # 23:05 UTC = Berlin 00:05 (CET) / 01:05 (CEST), after the daily reset
+    # 23:05 UTC = Berlin 00:05 (CET) / 01:05 (CEST), after the daily reset.
+    # Second entry is a backup in case GitHub drops the first schedule;
+    # the script exits quietly if today's limit was already reached.
     - cron: "5 23 * * *"
+    - cron: "37 23 * * *"
 
 permissions:
   contents: write  # commit last-run.txt back
+  actions: write   # delete old workflow runs, keep only the latest
 
 concurrency:
   group: boxmineworld-afk-earn
@@ -67,6 +71,17 @@ jobs:
             git diff --cached --quiet || git commit -m "Update last-run.txt"
             git push
           fi
+
+      - name: Cleanup old workflow runs
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${{ github.repository }}/actions/runs?per_page=100" \
+            --jq '.workflow_runs[] | select(.id != ${{ github.run_id }}) | .id' \
+          | while read -r id; do
+              gh api -X DELETE "repos/${{ github.repository }}/actions/runs/$id" || true
+            done
 
       - name: Upload screenshots
         if: always()
