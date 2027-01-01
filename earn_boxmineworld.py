@@ -56,6 +56,8 @@ def claimed():
 
 
 def write_report():
+    if RUN.get("skip_report"):
+        return
     end = datetime.now(BEIJING)
     secs = int((end - RUN["start"]).total_seconds())
     text = (
@@ -143,6 +145,13 @@ def limit_screenshot(page, path):
 
 
 def exit_limit_reached(page):
+    elapsed = (datetime.now(BEIJING) - RUN["start"]).total_seconds()
+    if claimed() == 0 and elapsed < 600:
+        # Backup cron / duplicate trigger after today's run already
+        # finished: don't overwrite last-run.txt or re-notify.
+        logger.info("已达上限且本次未领取（重复触发），跳过通知与报告")
+        RUN["skip_report"] = True
+        return 0
     logger.info("检测到 Limit reached，今天已达领取上限，立即退出")
     shot = "limit-reached.png"
     try:
