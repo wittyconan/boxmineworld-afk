@@ -37,6 +37,8 @@ LIMIT_MARKERS = ("limit reached", "you reached the limit",
                  "can't earn more coins", "can’t earn more coins",
                  "cannot earn more coins")
 TIMER_RE = re.compile(r"(?:(\d{1,2}):)?(\d{1,2}):(\d{2})")
+TIMER_ALT_RE = re.compile(r"(\d{1,3})\s*m(?:in(?:utes?)?)?\s*(\d{1,2})\s*s", re.I)
+DIAG_KEYS = ("earn", "balance", "paused", "ad block", "coin", "%")
 EARNED_RE = re.compile(r"earned this session\s*\+?(\d+)", re.I)
 BALANCE_RE = re.compile(r"balance\s*([\d,]+(?:\.\d+)?)", re.I)
 BEIJING = ZoneInfo("Asia/Shanghai")
@@ -89,7 +91,18 @@ def page_state(page):
     limit = any(marker in low for marker in LIMIT_MARKERS)
     vals = [int(h or 0) * 3600 + int(m) * 60 + int(s)
             for h, m, s in TIMER_RE.findall(text)]
+    vals += [int(m) * 60 + int(sec) for m, sec in TIMER_ALT_RE.findall(text)]
     vals = [v for v in vals if 0 < v <= 3600]
+    if not vals and not limit:
+        # Timer format may have changed; log the earning-related lines
+        # once in a while so the next format can be parsed from logs.
+        now = time.time()
+        if now - RUN.get("diag_at", 0) > 1800:
+            RUN["diag_at"] = now
+            lines = [ln.strip() for ln in text.splitlines()
+                     if any(k in ln.lower() for k in DIAG_KEYS)]
+            logger.info("未读到倒计时，页面关键行: %s",
+                        " | ".join(lines[:8])[:400])
     m = EARNED_RE.search(text)
     if m:
         earned = int(m.group(1))
@@ -301,7 +314,8 @@ def main():
         return 1
 
     last_cf_click = 0
-    no_timer = 0
+    last_claimed = 0
+    last_progress = time.time()  # last time a coin landed
     try:
         with InvisiblePlaywright(
                 headless=False, proxy=proxy, humanize=True,
@@ -330,25 +344,31 @@ def main():
                     logger.error("运行中跳到登录页，登录失效，退出")
                     RUN["status"] = "失败：运行中登录失效"
                     return 1
+                if claimed() > last_claimed:
+                    last_claimed = claimed()
+                    last_progress = time.time()
+                    logger.info(f"已领取 {last_claimed} 点")
                 if remain is None:
-                    # Between cycles / page hiccup: re-check soon, and
-                    # reload if no timer shows for a full minute.
-                    no_timer += 1
-                    if no_timer >= 6:
-                        logger.warning("60 秒未读到倒计时，刷新 AFK 页")
+                    # No readable countdown (format change / paused UI)
+                    # but coins may still land server-side: poll quietly
+                    # and only reload if no coin for 25 minutes (stuck).
+                    if (token_len(page) <= 0
+                            and time.time() - last_cf_click > 6):
+                        if click_cf_challenge(page):
+                            last_cf_click = time.time()
+                    if time.time() - last_progress > 1500:
+                        logger.warning("25 分钟未领取且无倒计时，刷新 AFK 页")
                         page.goto(AFK_URL, wait_until="domcontentloaded",
                                   timeout=60000)
                         page.wait_for_timeout(5000)
-                        no_timer = 0
+                        last_progress = time.time()
                     else:
-                        page.wait_for_timeout(10000)
+                        page.wait_for_timeout(30000)
                 elif remain > 35:
-                    no_timer = 0
                     # One long sleep; the limit can only appear after a
                     # coin lands, i.e. at countdown end.
                     page.wait_for_timeout((remain - 35) * 1000)
                 else:
-                    no_timer = 0
                     if (token_len(page) <= 0
                             and time.time() - last_cf_click > 6):
                         if click_cf_challenge(page):
