@@ -57,6 +57,28 @@ def claimed():
     return 0
 
 
+DAILY_LIMIT = 8  # user-confirmed 2026-12-31
+
+
+def today_total():
+    """Coins earned today: this session plus any earlier record today.
+
+    At the limit the day total is the cap, even if this session only
+    earned the last coin after a restart.
+    """
+    total = claimed()
+    try:
+        with open("last-run.txt", encoding="utf-8") as f:
+            recorded = f.read()
+        if f"{datetime.now(BEIJING):%Y-%m-%d}" in recorded:
+            m = re.search(r"共计领取: (\d+) 点", recorded)
+            if m:
+                total += int(m.group(1))
+    except Exception:
+        pass
+    return max(total, DAILY_LIMIT)
+
+
 def write_report():
     if RUN.get("skip_report"):
         return
@@ -120,38 +142,51 @@ def page_state(page):
 
 
 def limit_screenshot(page, path):
-    """Screenshot only the Limit/Earned card, not the whole page."""
+    """Screenshot only the Limit/Earned text area, not the whole page.
+
+    Locates the actual text nodes and clips the union of their rects;
+    element screenshots grabbed decorative overlays before.
+    """
     try:
-        ok = page.evaluate("""() => {
-          const find = (txt) => {
-            let best = null;
-            document.querySelectorAll('body *').forEach(el => {
-              const t = el.innerText || '';
-              if (t.toLowerCase().includes(txt) &&
-                  (!best || t.length < best.innerText.length)) best = el;
-            });
-            return best;
-          };
-          const a = find('limit reached');
-          const b = find('earned this session');
-          if (!a) return false;
-          let el = a;
-          if (b) {
-            let anc = a;
-            while (anc && !anc.contains(b)) anc = anc.parentElement;
-            if (anc && anc !== document.body) {
-              const r = anc.getBoundingClientRect();
-              if (r.height <= 900 && r.width <= 1300) el = anc;
+        clip = page.evaluate("""() => {
+          const rectOf = (txt) => {
+            const walker = document.createTreeWalker(
+              document.body, NodeFilter.SHOW_TEXT);
+            let node;
+            while (node = walker.nextNode()) {
+              if (node.nodeValue.toLowerCase().includes(txt)) {
+                const range = document.createRange();
+                range.selectNodeContents(node);
+                const r = range.getBoundingClientRect();
+                if (r.width > 0 && r.height > 0) return r;
+              }
             }
-          }
-          el.setAttribute('data-afk-shot', '1');
-          el.scrollIntoView({block: 'center'});
-          return true;
+            return null;
+          };
+          const a = rectOf('limit reached');
+          if (!a) return null;
+          a && window.scrollBy(0, a.top - window.innerHeight / 2);
+          return new Promise(resolve => setTimeout(() => {
+            const r1 = rectOf('limit reached');
+            const r2 = rectOf('earned this session');
+            if (!r1) return resolve(null);
+            let x = r1.left, y = r1.top;
+            let x2 = r1.right, y2 = r1.bottom;
+            if (r2) {
+              x = Math.min(x, r2.left); y = Math.min(y, r2.top);
+              x2 = Math.max(x2, r2.right); y2 = Math.max(y2, r2.bottom);
+            }
+            const pad = 24;
+            x = Math.max(0, x - pad); y = Math.max(0, y - pad);
+            x2 = Math.min(window.innerWidth, x2 + pad);
+            y2 = Math.min(window.innerHeight, y2 + pad);
+            resolve({x: x, y: y, width: x2 - x, height: y2 - y});
+          }, 400));
         }""")
-        if ok:
-            page.wait_for_timeout(500)
-            page.locator('[data-afk-shot="1"]').screenshot(path=path)
+        if clip and clip["width"] > 50 and clip["height"] > 20:
+            page.screenshot(path=path, clip=clip)
             return
+        logger.warning(f"局部截图定位异常 clip={clip}，改整页")
     except Exception as e:
         logger.warning(f"局部截图失败，改整页: {e}")
     page.screenshot(path=path)
@@ -180,8 +215,8 @@ def exit_limit_reached(page):
     except Exception:
         shot = None
     RUN["status"] = "已达每日上限"
-    notify(f"BoxMineWorld AFK：今天已达领取上限，本次领取 {claimed()} 点，已退出。",
-           shot)
+    notify(f"BoxMineWorld AFK：今天已达领取上限，"
+           f"今天共领取 {today_total()} 点，已退出。", shot)
     return 0
 
 
