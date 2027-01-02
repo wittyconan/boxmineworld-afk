@@ -137,7 +137,38 @@ def page_state(page):
         if RUN["balance0"] is None:
             RUN["balance0"] = balance
         RUN["balance_last"] = balance
+    RUN["paused"] = "paused" in low
     return limit, (min(vals) if vals else None)
+
+
+def accept_cookies(page):
+    """Click an accept-all cookie consent button if one is showing.
+
+    Earning pauses until "Marketing" cookies are accepted, so this
+    runs after login and whenever the page reports Paused.
+    """
+    try:
+        clicked = page.evaluate("""() => {
+          const want = ['accept all', 'accept cookies', 'allow all',
+                        'accept', 'agree', 'consent', 'got it', 'ok'];
+          const els = [...document.querySelectorAll(
+            'button, a, [role=button], input[type=button]')];
+          for (const w of want) {
+            const el = els.find(e => {
+              const t = (e.innerText || e.value || '').trim().toLowerCase();
+              return t === w && e.offsetParent !== null;
+            });
+            if (el) { el.click(); return w; }
+          }
+          return null;
+        }""")
+        if clicked:
+            logger.info(f"已点击 cookie 同意按钮: {clicked}")
+            page.wait_for_timeout(2000)
+            return True
+    except Exception as e:
+        logger.warning(f"cookie 同意点击失败: {e}")
+    return False
 
 
 
@@ -359,10 +390,19 @@ def main():
     last_cf_click = 0
     last_claimed = 0
     last_progress = time.time()  # last time a coin landed
+    run_started = time.time()
+    last_consent_try = 0
     try:
         with InvisiblePlaywright(
                 headless=False, proxy=proxy, humanize=True,
                 locale="auto", timezone="auto",
+                # Site pauses earning when the browser sends the Global
+                # Privacy Control signal (2027-01-02: 5h20m, 0 coins).
+                extra_prefs={
+                    "privacy.globalprivacycontrol.enabled": False,
+                    "privacy.globalprivacycontrol.functionality.enabled":
+                        False,
+                },
                 viewport={"width": 1280, "height": 800}) as browser:
             page = browser.new_page()
             # Coins stop when the tab is hidden; keep it "visible".
@@ -378,9 +418,29 @@ def main():
                     RUN["status"] = "失败：登录未成功"
                     return 1
                 logger.info(f"登录成功，已进入 AFK 页面: {page.url}")
+            accept_cookies(page)
 
-            while True:  # until the daily limit; workflow timeout is the cap
+            while True:  # until the daily limit, with hard caps below
+                if time.time() - run_started > 3 * 3600:
+                    logger.error("运行超过 3 小时未达上限，退出")
+                    RUN["status"] = "失败：超过3小时未达上限"
+                    notify(f"BoxMineWorld AFK：运行超过 3 小时未达上限，"
+                           f"今天共领取 {today_total()} 点，已退出。")
+                    return 1
+                if time.time() - last_progress > 50 * 60:
+                    logger.error("50 分钟未领取到币，退出")
+                    RUN["status"] = "失败：50分钟未领取"
+                    notify(f"BoxMineWorld AFK：50 分钟未领取到币"
+                           f"（页面可能 Paused），今天共领取 "
+                           f"{claimed()} 点，已退出。")
+                    return 1
                 limit, remain = page_state(page)
+                if RUN.get("paused") and time.time() - last_consent_try > 120:
+                    last_consent_try = time.time()
+                    if accept_cookies(page):
+                        page.goto(AFK_URL, wait_until="domcontentloaded",
+                                  timeout=60000)
+                        page.wait_for_timeout(5000)
                 if limit:
                     return exit_limit_reached(page)
                 if "/auth/sign-in" in page.url:
