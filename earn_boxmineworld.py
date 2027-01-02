@@ -420,7 +420,11 @@ def main():
                     RUN["status"] = "失败：登录未成功"
                     return 1
                 logger.info(f"登录成功，已进入 AFK 页面: {page.url}")
-            accept_cookies(page)
+            if accept_cookies(page):
+                # Paused state only clears after a reload post-consent.
+                page.goto(AFK_URL, wait_until="domcontentloaded",
+                          timeout=60000)
+                page.wait_for_timeout(5000)
 
             while True:  # until the daily limit, with hard caps below
                 if time.time() - run_started > 3 * 3600:
@@ -439,10 +443,10 @@ def main():
                 limit, remain = page_state(page)
                 if RUN.get("paused") and time.time() - last_consent_try > 120:
                     last_consent_try = time.time()
-                    if accept_cookies(page):
-                        page.goto(AFK_URL, wait_until="domcontentloaded",
-                                  timeout=60000)
-                        page.wait_for_timeout(5000)
+                    accept_cookies(page)
+                    page.goto(AFK_URL, wait_until="domcontentloaded",
+                              timeout=60000)
+                    page.wait_for_timeout(5000)
                 if limit:
                     return exit_limit_reached(page)
                 if "/auth/sign-in" in page.url:
