@@ -142,34 +142,36 @@ def page_state(page):
 
 
 def accept_cookies(page):
-    """Click an accept-all cookie consent button if one is showing.
+    """Click the cookie-consent accept button if the dialog is showing.
 
-    Earning pauses until "Marketing" cookies are accepted, so this
-    runs after login and whenever the page reports Paused.
+    Earning pauses until advertising cookies are accepted. The dialog
+    button is "Accept and continue" (Customize -> "Accept all");
+    it may render a few seconds after the page, so retry briefly.
     """
-    try:
-        clicked = page.evaluate("""() => {
-          const want = ['accept all', 'accept cookies', 'allow all',
-                        'accept', 'agree', 'consent', 'got it', 'ok'];
-          const els = [...document.querySelectorAll(
-            'button, a, [role=button], input[type=button]')];
-          for (const w of want) {
-            const el = els.find(e => {
-              const t = (e.innerText || e.value || '').trim().toLowerCase();
-              return t === w && e.offsetParent !== null;
-            });
-            if (el) { el.click(); return w; }
-          }
-          return null;
-        }""")
+    for _ in range(6):
+        try:
+            clicked = page.evaluate("""() => {
+              const els = [...document.querySelectorAll(
+                'button, a, [role=button], input[type=button]')];
+              const el = els.find(e => {
+                const t = (e.innerText || e.value || '')
+                  .trim().toLowerCase();
+                return e.offsetParent !== null &&
+                  (t.startsWith('accept') || t === 'agree' ||
+                   t === 'allow all');
+              });
+              if (el) { el.click(); return el.innerText.trim(); }
+              return null;
+            }""")
+        except Exception as e:
+            logger.warning(f"cookie 同意点击失败: {e}")
+            return False
         if clicked:
             logger.info(f"已点击 cookie 同意按钮: {clicked}")
             page.wait_for_timeout(2000)
             return True
-    except Exception as e:
-        logger.warning(f"cookie 同意点击失败: {e}")
+        page.wait_for_timeout(1500)
     return False
-
 
 
 def limit_screenshot(page, path):
