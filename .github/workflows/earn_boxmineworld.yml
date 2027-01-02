@@ -1,13 +1,9 @@
 name: BoxMineWorld AFK Earn
 
 on:
+  # No GitHub schedule: it silently dropped runs on 2027-01-01/02.
+  # Triggered externally (VPS cron) via workflow_dispatch.
   workflow_dispatch:
-  schedule:
-    # 23:05 UTC = Berlin 00:05 (CET) / 01:05 (CEST), after the daily reset.
-    # Second entry is a backup in case GitHub drops the first schedule;
-    # the script exits quietly if today's limit was already reached.
-    - cron: "5 23 * * *"
-    - cron: "37 23 * * *"
 
 permissions:
   contents: write  # commit last-run.txt back
